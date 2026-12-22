@@ -25,7 +25,11 @@ from mr_overkill.budget import SKIP_BUDGET_ENV_VAR, budget_gate_disabled
 from mr_overkill.budget.claude import claude_budget_sufficient
 from mr_overkill.budget.codex import codex_budget_sufficient
 from mr_overkill.budget.gemini import gemini_budget_sufficient
-from mr_overkill.json_extract import normalize_paths, parse_review_json
+from mr_overkill.json_extract import (
+    extract_json_from_file,
+    normalize_paths,
+    parse_review_json,
+)
 from mr_overkill.models import (
     BudgetCheckFn,
     BudgetScope,
@@ -283,14 +287,12 @@ def _unwrap_claude_structured_output(output_path: Path) -> None:
     left untouched so the parser's fallback tiers can still try.
     """
     try:
-        raw = output_path.read_text(encoding="utf-8")
+        # Claude stderr shares the output file and may precede the JSON
+        # result with a connector warning.
+        wrapper = extract_json_from_file(output_path)
     except OSError:
         return
-    try:
-        wrapper = json.loads(raw)
-    except json.JSONDecodeError:
-        return
-    if not isinstance(wrapper, dict):
+    if wrapper is None:
         return
     inner = wrapper.get("structured_output")
     if isinstance(inner, dict):

@@ -182,8 +182,10 @@ class TestClaudeReviewAgent:
         assert schema["title"] == "ReviewResult"
         assert "findings" in schema["properties"]
 
+    @pytest.mark.parametrize("prefix", ["", "⚠ claude.ai connectors are disabled\n"])
     def test_unwraps_claude_structured_output(
         self,
+        prefix: str,
         tmp_path: Path,
         make_loop_config: Callable[..., LoopConfig],
     ) -> None:
@@ -219,7 +221,7 @@ class TestClaudeReviewAgent:
             _argv: list[str],
             **_kw: object,
         ) -> bool:
-            out_path.write_text(json.dumps(wrapper))
+            out_path.write_text(prefix + json.dumps(wrapper))
             return True
 
         with (
