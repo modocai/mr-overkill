@@ -623,6 +623,35 @@ model flags carry over to the chained review, which reads its own rc file.
 On resume, repeat any one-off
 overrides to keep them. A model change invalidates the cached review.
 
+#### API keys for agent CLIs
+
+**Migration from 0.13.0.** Overkill now removes the five unprefixed API keys
+below from agent environments by default. Existing CLI logins and other auth
+settings still apply. If your automation relies on an exported API key, set
+the corresponding Overkill variable in your shell or CI secret store before
+upgrading. Keep secrets out of rc files and command arguments.
+
+| Overkill environment variable | Agent | Variable passed to the agent |
+| --- | --- | --- |
+| `OVERKILL_ANTHROPIC_API_KEY` | Claude | `ANTHROPIC_API_KEY` |
+| `OVERKILL_CODEX_API_KEY` | Codex | `CODEX_API_KEY` |
+| `OVERKILL_OPENAI_API_KEY` | Codex | `CODEX_API_KEY` |
+| `OVERKILL_GEMINI_API_KEY` | agy | `GEMINI_API_KEY` |
+| `OVERKILL_GOOGLE_API_KEY` | agy | `GOOGLE_API_KEY` |
+
+The first nonblank entry for each agent wins. Only that agent receives its
+key, under the native name, for reviews, refactoring, fixes and self-reviews.
+The parent shell is unchanged. The installed CLI determines which credentials
+it accepts. In particular, forwarding a Google key does not guarantee that
+agy supports key-based login. Claude and Codex skip plan usage checks when
+an explicit Overkill API key is selected.
+
+To reuse a shell key for one run:
+
+```sh
+OVERKILL_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" overkill review-loop --reviewer claude -n 1
+```
+
 #### Backend requirements
 
 Install and authenticate each selected CLI before running. Codex fixes use

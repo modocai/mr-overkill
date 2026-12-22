@@ -203,6 +203,7 @@ class TestClaudeReviewAgent:
         wrapper = {
             "type": "result",
             "subtype": "success",
+            "stop_reason": "tool_use",
             "is_error": False,
             "result": "Done.",
             "structured_output": review,
