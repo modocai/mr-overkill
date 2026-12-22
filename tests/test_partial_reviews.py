@@ -180,6 +180,7 @@ def test_resume_review_reuse(
     (tmp_path / "review-1.json").write_text(json.dumps(review))
 
     def reviewer(output_path: Path, iteration: int) -> bool:
+        assert not (tmp_path / "diff-hash-1.txt").exists()
         output_path.write_text(json.dumps(_review([])))
         return True
 
@@ -198,6 +199,7 @@ def test_resume_review_reuse(
             cwd=tmp_path,
         )
 
+    assert (tmp_path / "diff-hash-1.txt").read_text() == "hash"
     assert reviewer_mock.call_count == int(rerun)
     if rerun:
         assert json.loads(models_file.read_text()) == current

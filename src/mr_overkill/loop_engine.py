@@ -405,6 +405,7 @@ def review_fix_loop(
 
         # b. Run review
         review_file = log_dir / f"review-{i}.json"
+        saved_hash_file = log_dir / f"diff-hash-{i}.txt"
         models_file = log_dir / f"reviewer-models-{i}.json"
         active = {
             "gemini" if name in GOOGLE_BACKENDS else name
@@ -425,7 +426,6 @@ def review_fix_loop(
 
         if can_reuse:
             # Invalidate if diff changed
-            saved_hash_file = log_dir / f"diff-hash-{i}.txt"
             if saved_hash_file.is_file():
                 saved = saved_hash_file.read_text().strip()
                 current = diff_hash(
@@ -470,6 +470,9 @@ def review_fix_loop(
         if can_reuse:
             logger.info("[resume] Reusing saved review: %s", review_file)
         else:
+            # A failed reviewer can still overwrite the JSON with valid output.
+            # Publish the hash last so only successful reviews are reusable.
+            saved_hash_file.unlink(missing_ok=True)
             try:
                 with call_timeout(config.reviewer_timeout):
                     review_ok = reviewer(review_file, i)
@@ -492,8 +495,8 @@ def review_fix_loop(
                 config.target_branch, config.current_branch, cwd=cwd
             )
             models_file.write_text(models)
-            (log_dir / f"diff-hash-{i}.txt").write_text(current_hash)
             (log_dir / "reviewer-backend.txt").write_text(config.reviewer_backend)
+            saved_hash_file.write_text(current_hash)
 
         # c. Parse review JSON
         review_data, _rc = parse_review_json(review_file, "review")
