@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import re
 import subprocess
 from dataclasses import dataclass
@@ -66,6 +67,43 @@ def _detect_pr_number(branch: str) -> str | None:
     if result.returncode == 0 and result.stdout.strip():
         return result.stdout.strip()
     return None
+
+
+_MODEL_KEYS = {
+    "codex": "CODEX_REVIEW_MODEL",
+    "claude": "CLAUDE_REVIEW_MODEL",
+    "gemini": "GOOGLE_REVIEW_MODEL",
+}
+
+
+def _add_reviewer_model_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--reviewer-model", action="append", default=[], metavar="BACKEND=MODEL",
+        help="Override a reviewer model (codex, claude, gemini/agy). "
+        "Repeat for multiple reviewers. An empty model uses the CLI default.",
+    )
+
+
+def _reviewer_models(
+    overrides: list[str], rc: dict[str, str], parser: argparse.ArgumentParser,
+) -> dict[str, str]:
+    models = {
+        backend: os.environ.get(f"OVERKILL_{key}", rc.get(key, "")).strip()
+        for backend, key in _MODEL_KEYS.items()
+    }
+    for override in overrides:
+        name, sep, model = override.partition("=")
+        backend = name.strip()
+        if backend == "agy":
+            backend = "gemini"
+        if not sep or backend not in models:
+            parser.error("--reviewer-model expects codex, claude, gemini or agy "
+                         "followed by =MODEL")
+        models[backend] = model.strip()
+    for backend, model in models.items():
+        if model.startswith("-") or not model.isprintable():
+            parser.error(f"Invalid reviewer model for {backend}: {model!r}")
+    return {backend: model for backend, model in models.items() if model}
 
 
 def _load_rc_file(rc_name: str) -> dict[str, str]:
@@ -131,6 +169,7 @@ def _load_rc_file(rc_name: str) -> dict[str, str]:
             return {}
 
     allowed_keys = {
+        *_MODEL_KEYS.values(),
         "TARGET_BRANCH", "MAX_LOOP", "MAX_SUBLOOP", "DRY_RUN",
         "AUTO_COMMIT", "PROMPTS_DIR", "RETRY_MAX_WAIT",
         "RETRY_INITIAL_WAIT", "BUDGET_SCOPE", "DIAGNOSTIC_LOG",
@@ -399,6 +438,7 @@ def parse_review_loop_args(
         choices=["claude", "codex", "gemini", "agy"], metavar="BACKEND",
         default=None, help="Backend for self-review (default: same as fixer)",
     )
+    _add_reviewer_model_option(parser)
     parser.add_argument(
         "--reviewer", "--reviewer-backend",
         dest="reviewer_backend",
@@ -765,6 +805,7 @@ def parse_review_loop_args(
         prompts_dir=prompts_dir,
         pr_number=pr_number,
         reviewer_backend=reviewer_backend,
+        reviewer_models=_reviewer_models(args.reviewer_model, rc, parser),
         fixer_backend=fixer_backend,
         self_reviewer_backend=self_reviewer_backend,
         reviewer_context=reviewer_context,
@@ -916,6 +957,7 @@ def parse_refactor_suggest_args(
         choices=["claude", "codex", "gemini", "agy"], metavar="BACKEND",
         default=None, help="Backend for self-review (default: same as fixer)",
     )
+    _add_reviewer_model_option(parser)
     parser.add_argument(
         "--reviewer", "--reviewer-backend",
         dest="reviewer_backend",
@@ -1099,6 +1141,7 @@ def parse_refactor_suggest_args(
         prompts_dir=prompts_dir,
         scope=scope,
         reviewer_backend=reviewer_backend,
+        reviewer_models=_reviewer_models(args.reviewer_model, rc, parser),
         fixer_backend=fixer_backend,
         self_reviewer_backend=self_reviewer_backend,
         ci_trigger_mode="every",

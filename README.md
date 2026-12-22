@@ -593,6 +593,36 @@ individual review is written to `reviewers/<backend>/review-N.json`, while the
 combined result remains `review-N.json`. The fixer and self-reviewer behavior is
 unchanged.
 
+#### Reviewer models
+
+Set models in `.overkill/.overkillrc` for `review-loop` or
+`.overkill/.refactorsuggestrc` for `refactor-suggest`. Use IDs or aliases
+accepted by the installed CLIs. For example:
+
+```sh
+REVIEWER_BACKEND="codex,claude,gemini"
+CODEX_REVIEW_MODEL="gpt-6.3-astra"
+CLAUDE_REVIEW_MODEL="opus"
+GOOGLE_REVIEW_MODEL="gemini-4-neon-high"
+```
+
+For one run, repeat `--reviewer-model BACKEND=MODEL` as needed:
+
+```sh
+overkill review-loop -n 3 --reviewer codex,agy --reviewer-model codex=gpt-6.3-astra --reviewer-model agy=gemini-4-neon-high
+```
+
+The last flag for each backend overrides its environment variable
+(`OVERKILL_CODEX_REVIEW_MODEL`, `OVERKILL_CLAUDE_REVIEW_MODEL`, or
+`OVERKILL_GOOGLE_REVIEW_MODEL`), which overrides the rc file. `gemini` and
+`agy` share one setting. An empty override such as `--reviewer-model agy=`
+clears the selection. Unset or cleared models use the CLI default.
+These options only affect selected reviewers, including refactor analysis.
+Fixes and self-reviews retain their defaults. On resume, repeat any one-off
+overrides to keep them. A model change invalidates the cached review.
+
+#### Backend requirements
+
 Install and authenticate each selected CLI before running. Codex fixes use
 `workspace-write`; Gemini (agy) fixes use sandboxed `accept-edits` mode. Opinion and
 self-review use Codex `read-only` or agy `plan` mode. Claude retains its existing

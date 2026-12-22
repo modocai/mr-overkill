@@ -403,6 +403,8 @@ def review_fix_loop(
 
         # b. Run review
         review_file = log_dir / f"review-{i}.json"
+        models_file = log_dir / f"reviewer-models-{i}.json"
+        models = json.dumps(config.reviewer_models, sort_keys=True)
 
         # Check if we can reuse a saved review
         can_reuse = (
@@ -443,6 +445,12 @@ def review_fix_loop(
                 can_reuse = False
 
         if can_reuse:
+            saved_models = models_file.read_text() if models_file.is_file() else "{}"
+            if saved_models != models:
+                logger.info("[resume] Reviewer models changed, re-running review.")
+                can_reuse = False
+
+        if can_reuse:
             saved_review, _ = parse_review_json(review_file, "saved review")
             if saved_review is not None and _missing_reviewers(saved_review):
                 logger.info(
@@ -474,6 +482,7 @@ def review_fix_loop(
             current_hash = diff_hash(
                 config.target_branch, config.current_branch, cwd=cwd
             )
+            models_file.write_text(models)
             (log_dir / f"diff-hash-{i}.txt").write_text(current_hash)
             (log_dir / "reviewer-backend.txt").write_text(config.reviewer_backend)
 
@@ -751,6 +760,7 @@ def _no_diff(target: str, current: str, cwd: Path | None) -> bool:
 # wip*, metadata) belong to the current run and are not listed here.
 _RUN_ARTIFACTS = (
     "review-*.json",
+    "reviewer-models-*.json",
     "review-*.diff",  # Gemini/agy captured evidence
     "fix-*.md",
     "opinion-*.md",
