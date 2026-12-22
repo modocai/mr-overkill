@@ -826,6 +826,7 @@ class _RefactorExtra:
     create_pr: bool = False
     with_review: bool = False
     review_loops: int = 4
+    reviewer_model_overrides: tuple[str, ...] = ()
 
 
 def parse_refactor_suggest_args(
@@ -1151,6 +1152,7 @@ def parse_refactor_suggest_args(
         create_pr=create_pr,
         with_review=with_review,
         review_loops=review_loops,
+        reviewer_model_overrides=tuple(args.reviewer_model),
     )
 
     return config, extra

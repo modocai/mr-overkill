@@ -94,6 +94,8 @@ def main() -> None:
                 config.self_reviewer_backend or config.fixer_backend,
                 "--reviewer-timeout", str(config.reviewer_timeout),
             ]
+            for override in extra.reviewer_model_overrides:
+                review_argv.extend(["--reviewer-model", override])
             if config.skip_budget_gate:
                 review_argv.append("--no-budget-gate")
             review_config = parse_review_loop_args(review_argv)

@@ -237,7 +237,10 @@ def test_chained_review_preserves_roles(override: str | None) -> None:
         "feat/test", "develop", 1, reviewer_backend="agy", fixer_backend="codex",
         self_reviewer_backend=override, reviewer_timeout=0,
     )
-    extra = MagicMock(with_review=True, review_loops=2, create_pr=False)
+    extra = MagicMock(
+        with_review=True, review_loops=2, create_pr=False,
+        reviewer_model_overrides=("agy=test", "gemini="),
+    )
     with (
         patch("sys.argv", ["overkill", "refactor-suggest"]),
         patch(
@@ -253,6 +256,7 @@ def test_chained_review_preserves_roles(override: str | None) -> None:
     assert exc.value.code == 0
     argv = parse.call_args.args[0]
     assert argv[argv.index("--reviewer") + 1] == "agy"
+    assert argv[-4:] == ["--reviewer-model", "agy=test", "--reviewer-model", "gemini="]
     assert not any(arg.endswith("-backend") for arg in argv)
     assert argv[argv.index("--fixer") + 1] == "codex"
     assert argv[argv.index("--self-reviewer") + 1] == (override or "codex")

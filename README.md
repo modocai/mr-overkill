@@ -618,7 +618,9 @@ The last flag for each backend overrides its environment variable
 `agy` share one setting. An empty override such as `--reviewer-model agy=`
 clears the selection. Unset or cleared models use the CLI default.
 These options only affect selected reviewers, including refactor analysis.
-Fixes and self-reviews retain their defaults. On resume, repeat any one-off
+Fixes and self-reviews retain their defaults. With `--with-review`, explicit
+model flags carry over to the chained review, which reads its own rc file.
+On resume, repeat any one-off
 overrides to keep them. A model change invalidates the cached review.
 
 #### Backend requirements

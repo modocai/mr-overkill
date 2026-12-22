@@ -26,12 +26,14 @@ from mr_overkill.git_ops import (
 )
 from mr_overkill.json_extract import parse_review_json
 from mr_overkill.models import (
+    GOOGLE_BACKENDS,
     BudgetTimeoutError,
     FinalStatus,
     FixFn,
     LoopConfig,
     LoopResult,
     WorktreeSnapshot,
+    parse_reviewer_backends,
 )
 from mr_overkill.reporting import generate_summary, post_pr_comment
 from mr_overkill.resume import detect_state
@@ -404,7 +406,14 @@ def review_fix_loop(
         # b. Run review
         review_file = log_dir / f"review-{i}.json"
         models_file = log_dir / f"reviewer-models-{i}.json"
-        models = json.dumps(config.reviewer_models, sort_keys=True)
+        active = {
+            "gemini" if name in GOOGLE_BACKENDS else name
+            for name in parse_reviewer_backends(config.reviewer_backend)
+        }
+        models = json.dumps(
+            {k: v for k, v in config.reviewer_models.items() if k in active},
+            sort_keys=True,
+        )
 
         # Check if we can reuse a saved review
         can_reuse = (

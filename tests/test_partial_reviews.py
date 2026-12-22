@@ -147,6 +147,7 @@ def test_a_timed_out_reviewer_is_named_as_such(tmp_path: Path) -> None:
     [
         (True, None, {}, True),
         (False, None, {}, False),
+        (False, None, {"claude": "unused"}, False),
         (False, None, {"codex": "new"}, True),
         (False, {"codex": "old"}, {}, True),
         (False, {"codex": "old"}, {"codex": "new"}, True),
