@@ -182,11 +182,16 @@ class TestDetectAuthMode:
         monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
         assert detect_auth_mode(tmp_path) == AUTH_MODE_UNKNOWN
 
+    @pytest.mark.parametrize(
+        "key", ["OVERKILL_CODEX_API_KEY", "OVERKILL_OPENAI_API_KEY"],
+    )
     def test_codex_api_key_overrides_chatgpt_auth_file(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, key: str,
     ) -> None:
-        monkeypatch.setenv("CODEX_API_KEY", "sk-test")
+        monkeypatch.setenv("CODEX_API_KEY", "ambient")
         (tmp_path / "auth.json").write_text(json.dumps({"auth_mode": "chatgpt"}))
+        assert detect_auth_mode(tmp_path) == AUTH_MODE_CHATGPT
+        monkeypatch.setenv(key, "sk-test")
         assert detect_auth_mode(tmp_path) == AUTH_MODE_APIKEY
 
     def test_openai_api_key_loses_to_chatgpt_auth_file(

@@ -9,6 +9,8 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import pytest
+
 from mr_overkill.agents import ParallelReviewAgent
 from mr_overkill.loop_engine import review_fix_loop
 from mr_overkill.models import FinalStatus, LoopConfig, ResumeState
@@ -140,29 +142,45 @@ def test_a_timed_out_reviewer_is_named_as_such(tmp_path: Path) -> None:
     ]
 
 
-def test_resume_does_not_reuse_an_incomplete_review(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("incomplete", "saved", "current", "rerun"),
+    [
+        (True, None, {}, True),
+        (False, None, {}, False),
+        (False, None, {"claude": "unused"}, False),
+        (False, None, {"codex": "new"}, True),
+        (False, {"codex": "old"}, {}, True),
+        (False, {"codex": "old"}, {"codex": "new"}, True),
+        (False, {"codex": "same"}, {"codex": "same"}, False),
+    ],
+)
+def test_resume_review_reuse(
+    tmp_path: Path, incomplete: bool, saved: dict[str, str] | None,
+    current: dict[str, str], rerun: bool,
+) -> None:
     config = LoopConfig(
         "feat/x",
         "develop",
         1,
         log_dir=tmp_path,
         resume=True,
+        reviewer_models=current,
         dry_run=True,
     )
     (tmp_path / "branch.txt").write_text("feat/x")
     (tmp_path / "target-branch.txt").write_text("develop")
     (tmp_path / "diff-hash-1.txt").write_text("hash")
     (tmp_path / "reviewer-backend.txt").write_text(config.reviewer_backend)
-    (tmp_path / "review-1.json").write_text(
-        json.dumps(
-            {
-                **_review([]),
-                "missing_reviewers": [{"reviewer": "gemini", "reason": "failed"}],
-            }
-        )
-    )
+    models_file = tmp_path / "reviewer-models-1.json"
+    if saved is not None:
+        models_file.write_text(json.dumps(saved))
+    review = _review([])
+    if incomplete:
+        review["missing_reviewers"] = [{"reviewer": "gemini", "reason": "failed"}]
+    (tmp_path / "review-1.json").write_text(json.dumps(review))
 
     def reviewer(output_path: Path, iteration: int) -> bool:
+        assert not (tmp_path / "diff-hash-1.txt").exists()
         output_path.write_text(json.dumps(_review([])))
         return True
 
@@ -181,5 +199,8 @@ def test_resume_does_not_reuse_an_incomplete_review(tmp_path: Path) -> None:
             cwd=tmp_path,
         )
 
-    reviewer_mock.assert_called_once()
+    assert (tmp_path / "diff-hash-1.txt").read_text() == "hash"
+    assert reviewer_mock.call_count == int(rerun)
+    if rerun:
+        assert json.loads(models_file.read_text()) == current
     assert result.final_status == FinalStatus.ALL_CLEAR

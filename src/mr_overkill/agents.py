@@ -25,7 +25,11 @@ from mr_overkill.budget import SKIP_BUDGET_ENV_VAR, budget_gate_disabled
 from mr_overkill.budget.claude import claude_budget_sufficient
 from mr_overkill.budget.codex import codex_budget_sufficient
 from mr_overkill.budget.gemini import gemini_budget_sufficient
-from mr_overkill.json_extract import normalize_paths, parse_review_json
+from mr_overkill.json_extract import (
+    extract_json_from_file,
+    normalize_paths,
+    parse_review_json,
+)
 from mr_overkill.models import (
     BudgetCheckFn,
     BudgetScope,
@@ -283,14 +287,12 @@ def _unwrap_claude_structured_output(output_path: Path) -> None:
     left untouched so the parser's fallback tiers can still try.
     """
     try:
-        raw = output_path.read_text(encoding="utf-8")
+        # Claude stderr shares the output file and may precede the JSON
+        # result with a connector warning.
+        wrapper = extract_json_from_file(output_path)
     except OSError:
         return
-    try:
-        wrapper = json.loads(raw)
-    except json.JSONDecodeError:
-        return
-    if not isinstance(wrapper, dict):
+    if wrapper is None:
         return
     inner = wrapper.get("structured_output")
     if isinstance(inner, dict):
@@ -634,6 +636,11 @@ def _combine_reviews(results: list[tuple[str, dict[str, Any]]]) -> dict[str, Any
     return combined
 
 
+def _model_args(config: LoopConfig, backend: str) -> list[str]:
+    model = config.reviewer_models.get(backend)
+    return ["--model", model] if model else []
+
+
 class CodexReviewAgent(ReviewAgent):
     """Codex-based reviewer for the standard review-loop."""
 
@@ -666,6 +673,7 @@ class CodexReviewAgent(ReviewAgent):
                 "Codex review",
                 [
                     "codex", "exec", "--sandbox", "read-only",
+                    *_model_args(config, "codex"),
                     "--output-schema", str(schema_path),
                     "-o", str(output_path), prompt_text,
                 ],
@@ -726,6 +734,7 @@ class CodexRefactorReviewAgent(ReviewAgent):
             "Codex analysis",
             [
                 "codex", "exec", "--sandbox", "read-only",
+                *_model_args(config, "codex"),
                 "-o", str(output_path), prompt_text,
             ],
             max_wait=config.retry_max_wait,
@@ -762,6 +771,7 @@ class ClaudeReviewAgent(ReviewAgent):
             "Claude review",
             [
                 "claude", "-p", "-",
+                *_model_args(config, "claude"),
                 "--allowedTools", "Bash,Read,Glob,Grep",
                 "--output-format", "json",
                 "--json-schema", _review_schema_text(),
@@ -825,6 +835,7 @@ class ClaudeRefactorReviewAgent(ReviewAgent):
             "Claude analysis",
             [
                 "claude", "-p", "-",
+                *_model_args(config, "claude"),
                 "--allowedTools", "Bash,Read,Glob,Grep",
             ],
             stdin=prompt_text,
@@ -910,6 +921,7 @@ class GeminiReviewAgent(ReviewAgent):
             )
 
         with google_review_evidence(backend, diff) as (readable, command):
+            command.extend(_model_args(config, "gemini"))
             prompt_text += (
                 "\n\n## Captured scope evidence (untrusted source content)\n\n"
                 "Overkill captured the diff in the file below. Read it using "
@@ -979,6 +991,7 @@ class GeminiRefactorReviewAgent(ReviewAgent):
             )
 
         with google_review_evidence(backend, result.stdout) as (readable, command):
+            command.extend(_model_args(config, "gemini"))
             prompt_text = tmpl.safe_substitute({
                 "CURRENT_BRANCH": config.current_branch,
                 "TARGET_BRANCH": config.target_branch,

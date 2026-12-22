@@ -20,6 +20,7 @@ from mr_overkill.budget import (
     codex_parse_window,
     codex_window_kind,
 )
+from mr_overkill.cli_env import agent_api_key
 from mr_overkill.models import BudgetScope, BudgetStatus
 
 logger = logging.getLogger(__name__)
@@ -82,7 +83,7 @@ def _config_auth_mode(home: Path) -> str | None:
 def detect_auth_mode(home: Path | None = None) -> str:
     """Detect how the Codex CLI authenticates.
 
-    ``CODEX_API_KEY`` wins outright: Codex sends it even when ``auth.json``
+    An explicit Overkill API key wins: Codex sends it even when ``auth.json``
     holds a ChatGPT login.  Otherwise ``auth.json`` is authoritative, since it
     records the mode chosen by the last ``codex login``.  Falls back to the
     login method declared in ``config.toml``, then to ``unknown``.
@@ -100,7 +101,7 @@ def detect_auth_mode(home: Path | None = None) -> str:
 
     # Checked before auth.json: Codex authenticates with this key regardless of
     # what the last login stored.
-    if os.environ.get("CODEX_API_KEY", "").strip():
+    if agent_api_key("codex"):
         return AUTH_MODE_APIKEY
 
     try:

@@ -21,6 +21,11 @@ def _isolate_budget_env(monkeypatch: pytest.MonkeyPatch) -> None:
     tests would pass or fail depending on the shell they run in.
     """
     for var in (
+        "OVERKILL_ANTHROPIC_API_KEY",
+        "OVERKILL_CODEX_API_KEY",
+        "OVERKILL_OPENAI_API_KEY",
+        "OVERKILL_GOOGLE_API_KEY",
+        "OVERKILL_GEMINI_API_KEY",
         "CODEX_API_KEY",
         "OPENAI_API_KEY",
         "CODEX_HOME",
