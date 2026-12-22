@@ -251,6 +251,8 @@ class LoopConfig:
     # the unwind cannot mistake an unrelated HEAD for scaffolding of its own.
     wip_unwind: bool = True
 
+    reviewer_models: dict[str, str] = field(default_factory=dict)
+
 
 @dataclass(frozen=True)
 class LoopResult:

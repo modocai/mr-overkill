@@ -18,6 +18,7 @@ from threading import Event
 from typing import Any
 
 from mr_overkill.classify import classify_cli_error
+from mr_overkill.cli_env import agent_env
 from mr_overkill.models import BudgetCheckFn, BudgetScope, ErrorClass
 
 SleepFn = Callable[[float], object]
@@ -109,6 +110,7 @@ def _sleep(seconds: float, sleep_fn: SleepFn) -> None:
 
 def _run_command(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
     """Keep the ordinary run path; poll for cancellation or a timeout."""
+    kwargs["env"] = agent_env(cmd[0])
     timeout = _call_timeout.get()
     if _review_cancel.get() is None and timeout is None:
         return subprocess.run(cmd, **kwargs)

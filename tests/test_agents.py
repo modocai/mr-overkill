@@ -55,12 +55,17 @@ class TestCodexReviewAgent:
             "Review $CURRENT_BRANCH vs $TARGET_BRANCH iter $ITERATION"
         )
 
-        config = make_loop_config(prompts_dir=prompts)
+        config = make_loop_config(
+            prompts_dir=prompts,
+            reviewer_models={"codex": "a", "claude": "b", "gemini": "c"},
+        )
         agent = CodexReviewAgent(config)
 
         output = tmp_path / "review.json"
         assert agent(output, 1) is True
         mock_retry.assert_called_once()
+        argv = mock_retry.call_args.args[2]
+        assert argv[argv.index("--model") + 1] == "a"
 
         cmd_args = mock_retry.call_args[0][2]
         prompt_text = cmd_args[-1]
@@ -112,12 +117,17 @@ class TestCodexRefactorReviewAgent:
             "Refactor $CURRENT_BRANCH scope $SOURCE_FILES_PATH"
         )
 
-        config = make_loop_config(prompts_dir=prompts)
+        config = make_loop_config(
+            prompts_dir=prompts,
+            reviewer_models={"codex": "a", "claude": "b", "gemini": "c"},
+        )
         agent = CodexRefactorReviewAgent(config, "module")
 
         output = tmp_path / "review.json"
         assert agent(output, 1) is True
         mock_retry.assert_called_once()
+        argv = mock_retry.call_args.args[2]
+        assert argv[argv.index("--model") + 1] == "a"
 
 
 # ── ClaudeReviewAgent ────────────────────────────────────────────────
@@ -145,12 +155,17 @@ class TestClaudeReviewAgent:
             "Review $CURRENT_BRANCH vs $TARGET_BRANCH iter $ITERATION"
         )
 
-        config = make_loop_config(prompts_dir=prompts)
+        config = make_loop_config(
+            prompts_dir=prompts,
+            reviewer_models={"codex": "a", "claude": "b", "gemini": "c"},
+        )
         agent = ClaudeReviewAgent(config)
 
         output = tmp_path / "review.json"
         assert agent(output, 1) is True
         mock_retry.assert_called_once()
+        argv = mock_retry.call_args.args[2]
+        assert argv[argv.index("--model") + 1] == "b"
 
         call_kw = mock_retry.call_args.kwargs
         assert "feat/test" in call_kw["stdin"]
@@ -167,8 +182,10 @@ class TestClaudeReviewAgent:
         assert schema["title"] == "ReviewResult"
         assert "findings" in schema["properties"]
 
+    @pytest.mark.parametrize("prefix", ["", "⚠ claude.ai connectors are disabled\n"])
     def test_unwraps_claude_structured_output(
         self,
+        prefix: str,
         tmp_path: Path,
         make_loop_config: Callable[..., LoopConfig],
     ) -> None:
@@ -186,6 +203,7 @@ class TestClaudeReviewAgent:
         wrapper = {
             "type": "result",
             "subtype": "success",
+            "stop_reason": "tool_use",
             "is_error": False,
             "result": "Done.",
             "structured_output": review,
@@ -204,7 +222,7 @@ class TestClaudeReviewAgent:
             _argv: list[str],
             **_kw: object,
         ) -> bool:
-            out_path.write_text(json.dumps(wrapper))
+            out_path.write_text(prefix + json.dumps(wrapper))
             return True
 
         with (
@@ -259,12 +277,17 @@ class TestClaudeRefactorReviewAgent:
             "Refactor $CURRENT_BRANCH scope $SOURCE_FILES_PATH"
         )
 
-        config = make_loop_config(prompts_dir=prompts)
+        config = make_loop_config(
+            prompts_dir=prompts,
+            reviewer_models={"codex": "a", "claude": "b", "gemini": "c"},
+        )
         agent = ClaudeRefactorReviewAgent(config, "module")
 
         output = tmp_path / "review.json"
         assert agent(output, 1) is True
         mock_retry.assert_called_once()
+        argv = mock_retry.call_args.args[2]
+        assert argv[argv.index("--model") + 1] == "b"
 
         call_kw = mock_retry.call_args.kwargs
         assert "feat/test" in call_kw["stdin"]
@@ -305,7 +328,8 @@ class TestGeminiReviewAgent:
         )
 
         config = make_loop_config(
-            prompts_dir=prompts, reviewer_backend="gemini"
+            prompts_dir=prompts, reviewer_backend="agy",
+            reviewer_models={"codex": "a", "claude": "b", "gemini": "c"},
         )
         agent = GeminiReviewAgent(config)
 
@@ -313,6 +337,8 @@ class TestGeminiReviewAgent:
         mock_retry.side_effect = _agy_responds
         assert agent(output, 1) is True
         mock_retry.assert_called_once()
+        argv = mock_retry.call_args.args[2]
+        assert argv[argv.index("--model") + 1] == "c"
 
         command = mock_retry.call_args.args[2]
         assert command[0] == "agy"
@@ -361,7 +387,8 @@ class TestGeminiRefactorReviewAgent:
         )
 
         config = make_loop_config(
-            prompts_dir=prompts, reviewer_backend="gemini"
+            prompts_dir=prompts, reviewer_backend="agy",
+            reviewer_models={"codex": "a", "claude": "b", "gemini": "c"},
         )
         agent = GeminiRefactorReviewAgent(config, "module")
 
@@ -369,6 +396,8 @@ class TestGeminiRefactorReviewAgent:
         mock_retry.side_effect = _agy_responds
         assert agent(output, 1) is True
         mock_retry.assert_called_once()
+        argv = mock_retry.call_args.args[2]
+        assert argv[argv.index("--model") + 1] == "c"
 
         assert "feat/test" in mock_retry.call_args.args[2][-1]
 

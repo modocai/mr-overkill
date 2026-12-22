@@ -15,6 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from mr_overkill.budget import budget_sufficient
+from mr_overkill.cli_env import agent_api_key
 from mr_overkill.models import BudgetScope, BudgetStatus
 
 logger = logging.getLogger(__name__)
@@ -396,6 +397,11 @@ def check_token_budget() -> BudgetStatus:
 
     Priority: OAuth → max(cached OAuth, local) for 5h → local JSONL.
     """
+    if agent_api_key("claude"):
+        return BudgetStatus(
+            five_hour_used_pct=None, seven_day_used_pct=None, tokens_used=0,
+            mode="apikey", tier="", resets_at=None,
+        )
     result = check_oauth()
     if result is not None:
         _save_cache(result)

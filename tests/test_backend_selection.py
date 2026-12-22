@@ -237,7 +237,10 @@ def test_chained_review_preserves_roles(override: str | None) -> None:
         "feat/test", "develop", 1, reviewer_backend="agy", fixer_backend="codex",
         self_reviewer_backend=override, reviewer_timeout=0,
     )
-    extra = MagicMock(with_review=True, review_loops=2, create_pr=False)
+    extra = MagicMock(
+        with_review=True, review_loops=2, create_pr=False,
+        reviewer_model_overrides=("agy=test", "gemini="),
+    )
     with (
         patch("sys.argv", ["overkill", "refactor-suggest"]),
         patch(
@@ -253,6 +256,7 @@ def test_chained_review_preserves_roles(override: str | None) -> None:
     assert exc.value.code == 0
     argv = parse.call_args.args[0]
     assert argv[argv.index("--reviewer") + 1] == "agy"
+    assert argv[-4:] == ["--reviewer-model", "agy=test", "--reviewer-model", "gemini="]
     assert not any(arg.endswith("-backend") for arg in argv)
     assert argv[argv.index("--fixer") + 1] == "codex"
     assert argv[argv.index("--self-reviewer") + 1] == (override or "codex")
@@ -515,3 +519,39 @@ def test_google_reviewers_never_auto_approve_edits(
     assert "yolo" not in command
     assert "accept-edits" not in command
     assert "--sandbox" in command
+
+
+@pytest.mark.parametrize("refactor", [False, True])
+def test_reviewer_model_precedence(
+    tmp_path: Path, refactor: bool, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    workspace = tmp_path / ".overkill"
+    workspace.mkdir()
+    rc = workspace / (".refactorsuggestrc" if refactor else ".overkillrc")
+    rc.write_text(
+        'CODEX_REVIEW_MODEL="from-rc"\nCLAUDE_REVIEW_MODEL=opus\n'
+        'GOOGLE_REVIEW_MODEL=from-rc\n'
+    )
+    monkeypatch.delenv("OVERKILL_CODEX_REVIEW_MODEL", raising=False)
+    monkeypatch.setenv("OVERKILL_CLAUDE_REVIEW_MODEL", "from-env")
+    monkeypatch.setenv("OVERKILL_GOOGLE_REVIEW_MODEL", "neon")
+    with (
+        patch("mr_overkill.cli._detect_current_branch", return_value="feat/test"),
+        patch("mr_overkill.cli._detect_pr_number", return_value=None),
+        patch("mr_overkill.cli.subprocess.run", return_value=MagicMock(
+            returncode=0, stdout=str(tmp_path),
+        )),
+    ):
+        args = ["-n", "1", "--reviewer", "codex,claude,agy"]
+        config = (parse_refactor_suggest_args(args)[0] if refactor
+                  else parse_review_loop_args(args))
+        assert config.reviewer_models == {
+            "codex": "from-rc", "claude": "from-env", "gemini": "neon",
+        }
+        args += ["--reviewer-model", "agy=override", "--reviewer-model", "claude="]
+        config = (parse_refactor_suggest_args(args)[0] if refactor
+                  else parse_review_loop_args(args))
+        assert config.reviewer_models == {"codex": "from-rc", "gemini": "override"}
+        for invalid in ("unknown=x", "codex", "agy=--unsafe"):
+            with pytest.raises(SystemExit):
+                parse_review_loop_args([*args, "--reviewer-model", invalid])

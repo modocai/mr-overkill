@@ -26,12 +26,14 @@ from mr_overkill.git_ops import (
 )
 from mr_overkill.json_extract import parse_review_json
 from mr_overkill.models import (
+    GOOGLE_BACKENDS,
     BudgetTimeoutError,
     FinalStatus,
     FixFn,
     LoopConfig,
     LoopResult,
     WorktreeSnapshot,
+    parse_reviewer_backends,
 )
 from mr_overkill.reporting import generate_summary, post_pr_comment
 from mr_overkill.resume import detect_state
@@ -403,6 +405,16 @@ def review_fix_loop(
 
         # b. Run review
         review_file = log_dir / f"review-{i}.json"
+        saved_hash_file = log_dir / f"diff-hash-{i}.txt"
+        models_file = log_dir / f"reviewer-models-{i}.json"
+        active = {
+            "gemini" if name in GOOGLE_BACKENDS else name
+            for name in parse_reviewer_backends(config.reviewer_backend)
+        }
+        models = json.dumps(
+            {k: v for k, v in config.reviewer_models.items() if k in active},
+            sort_keys=True,
+        )
 
         # Check if we can reuse a saved review
         can_reuse = (
@@ -414,7 +426,6 @@ def review_fix_loop(
 
         if can_reuse:
             # Invalidate if diff changed
-            saved_hash_file = log_dir / f"diff-hash-{i}.txt"
             if saved_hash_file.is_file():
                 saved = saved_hash_file.read_text().strip()
                 current = diff_hash(
@@ -443,6 +454,12 @@ def review_fix_loop(
                 can_reuse = False
 
         if can_reuse:
+            saved_models = models_file.read_text() if models_file.is_file() else "{}"
+            if saved_models != models:
+                logger.info("[resume] Reviewer models changed, re-running review.")
+                can_reuse = False
+
+        if can_reuse:
             saved_review, _ = parse_review_json(review_file, "saved review")
             if saved_review is not None and _missing_reviewers(saved_review):
                 logger.info(
@@ -453,6 +470,9 @@ def review_fix_loop(
         if can_reuse:
             logger.info("[resume] Reusing saved review: %s", review_file)
         else:
+            # A failed reviewer can still overwrite the JSON with valid output.
+            # Publish the hash last so only successful reviews are reusable.
+            saved_hash_file.unlink(missing_ok=True)
             try:
                 with call_timeout(config.reviewer_timeout):
                     review_ok = reviewer(review_file, i)
@@ -474,8 +494,9 @@ def review_fix_loop(
             current_hash = diff_hash(
                 config.target_branch, config.current_branch, cwd=cwd
             )
-            (log_dir / f"diff-hash-{i}.txt").write_text(current_hash)
+            models_file.write_text(models)
             (log_dir / "reviewer-backend.txt").write_text(config.reviewer_backend)
+            saved_hash_file.write_text(current_hash)
 
         # c. Parse review JSON
         review_data, _rc = parse_review_json(review_file, "review")
@@ -751,6 +772,7 @@ def _no_diff(target: str, current: str, cwd: Path | None) -> bool:
 # wip*, metadata) belong to the current run and are not listed here.
 _RUN_ARTIFACTS = (
     "review-*.json",
+    "reviewer-models-*.json",
     "review-*.diff",  # Gemini/agy captured evidence
     "fix-*.md",
     "opinion-*.md",

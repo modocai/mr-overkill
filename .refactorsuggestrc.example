@@ -62,6 +62,10 @@
 # Role backends: claude, codex, gemini, or agy (Antigravity).
 # REVIEWER_BACKEND also accepts comma lists for parallel reviewers.
 # REVIEWER_BACKEND="codex"
+# Optional reviewer models (omit to use each CLI's default)
+# CODEX_REVIEW_MODEL="gpt-6.3-astra"
+# CLAUDE_REVIEW_MODEL="opus"
+# GOOGLE_REVIEW_MODEL="gemini-4-neon-high"
 # FIXER_BACKEND="claude"
 # Self-review follows FIXER_BACKEND unless explicitly overridden.
 # SELF_REVIEWER_BACKEND="gemini"

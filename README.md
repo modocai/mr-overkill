@@ -593,6 +593,67 @@ individual review is written to `reviewers/<backend>/review-N.json`, while the
 combined result remains `review-N.json`. The fixer and self-reviewer behavior is
 unchanged.
 
+#### Reviewer models
+
+Set models in `.overkill/.overkillrc` for `review-loop` or
+`.overkill/.refactorsuggestrc` for `refactor-suggest`. Use IDs or aliases
+accepted by the installed CLIs. For example:
+
+```sh
+REVIEWER_BACKEND="codex,claude,gemini"
+CODEX_REVIEW_MODEL="gpt-6.3-astra"
+CLAUDE_REVIEW_MODEL="opus"
+GOOGLE_REVIEW_MODEL="gemini-4-neon-high"
+```
+
+For one run, repeat `--reviewer-model BACKEND=MODEL` as needed:
+
+```sh
+overkill review-loop -n 3 --reviewer codex,agy --reviewer-model codex=gpt-6.3-astra --reviewer-model agy=gemini-4-neon-high
+```
+
+The last flag for each backend overrides its environment variable
+(`OVERKILL_CODEX_REVIEW_MODEL`, `OVERKILL_CLAUDE_REVIEW_MODEL`, or
+`OVERKILL_GOOGLE_REVIEW_MODEL`), which overrides the rc file. `gemini` and
+`agy` share one setting. An empty override such as `--reviewer-model agy=`
+clears the selection. Unset or cleared models use the CLI default.
+These options only affect selected reviewers, including refactor analysis.
+Fixes and self-reviews retain their defaults. With `--with-review`, explicit
+model flags carry over to the chained review, which reads its own rc file.
+On resume, repeat any one-off
+overrides to keep them. A model change invalidates the cached review.
+
+#### API keys for agent CLIs
+
+**Migration from 0.13.0.** Overkill now removes the five unprefixed API keys
+below from agent environments by default. Existing CLI logins and other auth
+settings still apply. If your automation relies on an exported API key, set
+the corresponding Overkill variable in your shell or CI secret store before
+upgrading. Keep secrets out of rc files and command arguments.
+
+| Overkill environment variable | Agent | Variable passed to the agent |
+| --- | --- | --- |
+| `OVERKILL_ANTHROPIC_API_KEY` | Claude | `ANTHROPIC_API_KEY` |
+| `OVERKILL_CODEX_API_KEY` | Codex | `CODEX_API_KEY` |
+| `OVERKILL_OPENAI_API_KEY` | Codex | `CODEX_API_KEY` |
+| `OVERKILL_GEMINI_API_KEY` | agy | `GEMINI_API_KEY` |
+| `OVERKILL_GOOGLE_API_KEY` | agy | `GOOGLE_API_KEY` |
+
+The first nonblank entry for each agent wins. Only that agent receives its
+key, under the native name, for reviews, refactoring, fixes and self-reviews.
+The parent shell is unchanged. The installed CLI determines which credentials
+it accepts. In particular, forwarding a Google key does not guarantee that
+agy supports key-based login. Claude and Codex skip plan usage checks when
+an explicit Overkill API key is selected.
+
+To reuse a shell key for one run:
+
+```sh
+OVERKILL_ANTHROPIC_API_KEY="$ANTHROPIC_API_KEY" overkill review-loop --reviewer claude -n 1
+```
+
+#### Backend requirements
+
 Install and authenticate each selected CLI before running. Codex fixes use
 `workspace-write`; Gemini (agy) fixes use sandboxed `accept-edits` mode. Opinion and
 self-review use Codex `read-only` or agy `plan` mode. Claude retains its existing

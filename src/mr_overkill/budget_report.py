@@ -32,6 +32,10 @@ def _print_claude(status: BudgetStatus) -> None:
     print("Claude Code Token Budget")
     print(_HEADER)
     print(f"  Mode:     {status.mode}")
+    if status.mode == AUTH_MODE_APIKEY:
+        print("  No plan rate limits (API-key billing).")
+        print()
+        return
     if status.tier:
         print(f"  Tier:     {status.tier}")
     print(
