@@ -81,19 +81,20 @@ class TestTextReport:
         assert "2026-03-03T16:00:00Z" in out
 
     @pytest.mark.parametrize(
-        ("tokens_used", "note"),
+        ("tokens_used", "weekly", "note"),
         [
-            (0, "(cached reading, fetched 2026-03-03T12:00:00Z)"),
-            (7, "(5h estimated from local logs; "
+            (0, 18, "(cached reading, fetched 2026-03-03T12:00:00Z)"),
+            (7, 18, "(5h estimated from local logs; "
                 "7d cached, fetched 2026-03-03T12:00:00Z)"),
+            (7, None, "(5h estimated from local logs)"),
         ],
     )
     def test_cached_note_names_the_source_of_each_figure(
-        self, capsys, tokens_used, note
+        self, capsys, tokens_used, weekly, note
     ):
         cached = replace(
             _CLAUDE, mode="cached", estimated=True, tokens_used=tokens_used,
-            fetched_at="2026-03-03T12:00:00Z",
+            seven_day_used_pct=weekly, fetched_at="2026-03-03T12:00:00Z",
         )
         with (
             patch("mr_overkill.budget_report.claude_check", return_value=cached),

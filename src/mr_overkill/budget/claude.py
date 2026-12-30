@@ -520,6 +520,8 @@ def check_token_budget() -> BudgetStatus:
                 logger.debug("Calibration check_local() failed", exc_info=True)
         return result
 
+    # The lookup can take seconds; a cached window may have reset meanwhile.
+    cached = _load_cache()
     if (
         cached is not None
         and cached.five_hour_used_pct is not None

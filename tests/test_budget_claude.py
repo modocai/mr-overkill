@@ -458,6 +458,18 @@ class TestUsageLookupRateLimited:
         assert [r.levelname for r in caplog.records] == ["WARNING"]
         assert "Actual usage may be higher" in caplog.text
 
+    def test_window_that_resets_during_a_failed_lookup_is_dropped(
+        self, curl: MagicMock
+    ) -> None:
+        def reset_then_fail() -> str:
+            self._cache(3, expired=True)
+            return "\n500"
+
+        curl.side_effect = reset_then_fail
+        self._cache(3)
+        status = check_token_budget()
+        assert (status.five_hour_used_pct, status.seven_day_used_pct) == (None, 10)
+
     def test_429_without_cache_warns_and_uses_local(
         self, curl: MagicMock, local: MagicMock, caplog: pytest.LogCaptureFixture
     ) -> None:
