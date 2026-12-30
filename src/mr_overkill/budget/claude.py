@@ -394,6 +394,8 @@ def _load_cache() -> BudgetStatus | None:
     """
     try:
         data = json.loads(_CACHE_PATH.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            return None
         now = datetime.now(tz=UTC)
         # Clear stale 5-hour data if that window has already reset.
         resets_at = data.get("resets_at")

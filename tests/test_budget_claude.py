@@ -499,3 +499,16 @@ class TestUsageLookupRateLimited:
         loaded = _load_cache()
         assert loaded is not None
         assert loaded.fetched_at is None
+
+    @pytest.mark.parametrize("content", ["null", "[]"])
+    def test_non_object_cache_is_ignored_and_replaced(
+        self, curl: MagicMock, content: str
+    ) -> None:
+        from mr_overkill.budget import claude
+
+        claude._CACHE_PATH.write_text(content)
+        resets = (datetime.now(tz=UTC) + timedelta(hours=1)).isoformat()
+        curl.return_value = {"five_hour": {"utilization": 24, "resets_at": resets}}
+
+        assert check_token_budget().five_hour_used_pct == 24
+        assert _load_cache() is not None
