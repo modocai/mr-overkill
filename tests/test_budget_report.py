@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from unittest.mock import patch
+
+import pytest
 
 from mr_overkill.budget_report import print_budget_report
 from mr_overkill.models import BudgetStatus
@@ -76,6 +79,29 @@ class TestTextReport:
         out = capsys.readouterr().out
         assert "2026-03-03T15:30:00Z" in out
         assert "2026-03-03T16:00:00Z" in out
+
+    @pytest.mark.parametrize(
+        ("tokens_used", "weekly", "note"),
+        [
+            (0, 18, "(cached reading, fetched 2026-03-03T12:00:00Z)"),
+            (7, 18, "(5h estimated from local logs; "
+                "7d cached, fetched 2026-03-03T12:00:00Z)"),
+            (7, None, "(5h estimated from local logs)"),
+        ],
+    )
+    def test_cached_note_names_the_source_of_each_figure(
+        self, capsys, tokens_used, weekly, note
+    ):
+        cached = replace(
+            _CLAUDE, mode="cached", estimated=True, tokens_used=tokens_used,
+            seven_day_used_pct=weekly, fetched_at="2026-03-03T12:00:00Z",
+        )
+        with (
+            patch("mr_overkill.budget_report.claude_check", return_value=cached),
+            patch("mr_overkill.budget_report.codex_check", return_value=_CODEX),
+        ):
+            print_budget_report()
+        assert note in capsys.readouterr().out
 
 
 class TestJsonReport:

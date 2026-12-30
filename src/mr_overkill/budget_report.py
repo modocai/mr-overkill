@@ -48,7 +48,19 @@ def _print_claude(status: BudgetStatus) -> None:
     )
     if status.tokens_used:
         print(f"  Tokens:   {status.tokens_used:,}")
-    if status.estimated:
+    if status.mode == "cached":
+        fetched = f"fetched {status.fetched_at or 'at unknown time'}"
+        if status.tokens_used:
+            # Only a local estimate counts tokens; it replaced the cached 5h.
+            weekly = (
+                f"; 7d cached, {fetched}"
+                if status.seven_day_used_pct is not None
+                else ""
+            )
+            print(f"  (5h estimated from local logs{weekly})")
+        else:
+            print(f"  (cached reading, {fetched})")
+    elif status.estimated:
         print("  (estimated from local logs)")
     print()
 

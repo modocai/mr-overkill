@@ -450,6 +450,12 @@ plan login are ignored.
 | **OAuth** (primary) | macOS Keychain → `security find-generic-password` → Anthropic OAuth API (`/oauth/usage`) | Exact — returns `five_hour.utilization` and `seven_day.utilization` directly from Anthropic |
 | **Local** (fallback) | `~/.claude/projects/**/*.jsonl` session files — sums `input_tokens + output_tokens + cache_creation_input_tokens + cache_read_input_tokens` from `message.usage` of assistant messages in the last 5 hours | Estimated — actual server-side limits are opaque; weekly usage (`seven_day_used_pct`) is unavailable (`null`) |
 
+A successful OAuth reading is reused for 2 minutes. If the usage API answers 429,
+lookups pause for 5 minutes and the last reading is used until its window resets
+(with a warning once it is over 30 minutes old). This only means the *usage lookup*
+is limited, not Claude itself. The local logs are not scanned when a cached 5-hour
+reading exists and the tier is unknown, since no percentage could be computed.
+
 **Tier detection** reads `rateLimitTier` from `~/.claude/telemetry/*.json` (field `event_data.user_attributes`). Mapping: `default` → pro, `default_claude_max_5x` → max5, `default_claude_max_20x` → max20.
 
 ### Scope thresholds

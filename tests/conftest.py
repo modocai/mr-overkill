@@ -34,6 +34,17 @@ def _isolate_budget_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(var, raising=False)
 
 
+@pytest.fixture(autouse=True)
+def _isolate_budget_cache(
+    monkeypatch: pytest.MonkeyPatch, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    """Never read or write the developer's real Claude usage cache."""
+    monkeypatch.setattr(
+        "mr_overkill.budget.claude._CACHE_PATH",
+        tmp_path_factory.mktemp("budget-cache") / "claude-budget.json",
+    )
+
+
 @pytest.fixture()
 def tmp_git_repo(tmp_path: Path) -> Path:
     """Create a minimal git repository in a temporary directory.
