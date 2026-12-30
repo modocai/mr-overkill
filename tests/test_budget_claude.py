@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+import logging
+import subprocess
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
 
 from mr_overkill.budget import BudgetScope, budget_sufficient
 from mr_overkill.budget.claude import (
     UNKNOWN_TIER,
+    _load_cache,
+    _save_cache,
     check_local,
     check_token_budget,
     detect_tier,
@@ -243,6 +248,10 @@ class TestCachedOAuthMerge:
         monkeypatch.setattr(
             "mr_overkill.budget.claude.check_local", lambda: local
         )
+        tier = None if local.tier == UNKNOWN_TIER else local.tier
+        monkeypatch.setattr(
+            "mr_overkill.budget.claude.detect_tier", lambda *a, **k: tier
+        )
         return check_token_budget()
 
     def test_a_percentageless_local_estimate_cannot_override_the_cache(
@@ -280,3 +289,142 @@ class TestCachedOAuthMerge:
             mode="local", tier="max20", resets_at=None, estimated=True,
         )
         assert self._run(local, monkeypatch).five_hour_used_pct == 44
+
+
+class TestUsageLookupRateLimited:
+    """The usage API answering 429 must cost little and say so accurately."""
+
+    @pytest.fixture()
+    def curl(self, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+        """Fake keychain + usage API; set ``curl.return_value`` to the body."""
+        body = MagicMock(return_value={
+            "error": {"type": "rate_limit_error", "message": "Rate limited."}
+        })
+
+        def run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            out = (
+                {"claudeAiOauth": {"accessToken": "t"}}
+                if cmd[0] == "security" else body()
+            )
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(out), "")
+
+        monkeypatch.setattr("mr_overkill.budget.claude.subprocess.run", run)
+        return body
+
+    @pytest.fixture(autouse=True)
+    def local(self, monkeypatch: pytest.MonkeyPatch) -> MagicMock:
+        monkeypatch.setattr(
+            "mr_overkill.budget.claude.detect_tier", lambda *a, **k: None
+        )
+        mock = MagicMock(return_value=BudgetStatus(
+            five_hour_used_pct=None, seven_day_used_pct=None, tokens_used=1,
+            mode="local", tier=UNKNOWN_TIER, resets_at=None, estimated=True,
+        ))
+        monkeypatch.setattr("mr_overkill.budget.claude.check_local", mock)
+        return mock
+
+    @staticmethod
+    def _cache(minutes_old: float | None, *, expired: bool = False) -> None:
+        now = datetime.now(tz=UTC)
+        _save_cache(BudgetStatus(
+            five_hour_used_pct=24, seven_day_used_pct=10, tokens_used=0,
+            mode="oauth", tier=UNKNOWN_TIER,
+            resets_at=(now + timedelta(hours=-1 if expired else 1)).isoformat(),
+            seven_day_resets_at=(now + timedelta(days=1)).isoformat(),
+            fetched_at=None if minutes_old is None
+            else (now - timedelta(minutes=minutes_old)).isoformat(),
+        ))
+
+    def test_success_is_timestamped_and_reused(self, curl: MagicMock) -> None:
+        resets = (datetime.now(tz=UTC) + timedelta(hours=1)).isoformat()
+        curl.return_value = {"five_hour": {"utilization": 24, "resets_at": resets}}
+
+        first = check_token_budget()
+        second = check_token_budget()
+
+        assert curl.call_count == 1
+        assert first.fetched_at is not None
+        assert second == first
+
+    @pytest.mark.parametrize(
+        ("minutes_old", "expired"), [(3, False), (1, True), (None, False), (-5, False)]
+    )
+    def test_reading_that_is_not_known_to_be_fresh_is_looked_up_again(
+        self, curl: MagicMock, minutes_old: float | None, expired: bool
+    ) -> None:
+        self._cache(minutes_old, expired=expired)
+        check_token_budget()
+        assert curl.call_count == 1
+
+    def test_429_pauses_lookups_then_resumes(
+        self, curl: MagicMock, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._cache(3)
+        check_token_budget()
+        check_token_budget()
+        assert curl.call_count == 1
+
+        monkeypatch.setattr(
+            "mr_overkill.budget.claude._RATE_LIMIT_PAUSE", timedelta(0)
+        )
+        check_token_budget()
+        assert curl.call_count == 2
+
+    def test_429_with_recent_cache_is_one_info_line_and_no_log_scan(
+        self, curl: MagicMock, local: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        self._cache(3)
+        with caplog.at_level(logging.INFO, logger="mr_overkill.budget.claude"):
+            status = check_token_budget()
+
+        assert (status.mode, status.five_hour_used_pct) == ("cached", 24)
+        local.assert_not_called()
+        assert [(r.levelname, r.getMessage()) for r in caplog.records] == [(
+            "INFO",
+            "Usage lookup rate-limited; using the reading from 3 min ago "
+            "(24% used).",
+        )]
+
+    @pytest.mark.parametrize("minutes_old", [45, None])
+    def test_old_or_undated_cache_warns(
+        self,
+        curl: MagicMock,
+        caplog: pytest.LogCaptureFixture,
+        minutes_old: float | None,
+    ) -> None:
+        self._cache(minutes_old)
+        with caplog.at_level(logging.INFO, logger="mr_overkill.budget.claude"):
+            assert check_token_budget().five_hour_used_pct == 24
+
+        assert [r.levelname for r in caplog.records] == ["WARNING"]
+        assert "Actual usage may be higher" in caplog.text
+
+    def test_429_without_cache_warns_and_uses_local(
+        self, curl: MagicMock, local: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        assert check_token_budget().mode == "local"
+        local.assert_called_once()
+        assert "no cached 5-hour reading" in caplog.text
+
+    def test_other_api_errors_still_warn_and_do_not_pause(
+        self, curl: MagicMock, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        curl.return_value = {
+            "error": {"type": "authentication_error", "message": "bad token"}
+        }
+        self._cache(3)
+        check_token_budget()
+        check_token_budget()
+        assert curl.call_count == 2
+        assert "authentication_error" in caplog.text
+
+    def test_cache_written_by_an_older_version_loads(self) -> None:
+        self._cache(None)
+        from mr_overkill.budget import claude
+
+        data = json.loads(claude._CACHE_PATH.read_text())
+        del data["fetched_at"]
+        claude._CACHE_PATH.write_text(json.dumps(data))
+        loaded = _load_cache()
+        assert loaded is not None
+        assert loaded.fetched_at is None

@@ -116,6 +116,8 @@ class BudgetStatus:
     resets_at: str | None
     seven_day_resets_at: str | None = None
     estimated: bool = False
+    # When the usage API returned these numbers (ISO 8601); None if it did not.
+    fetched_at: str | None = None
 
 
 @dataclass(frozen=True)

@@ -52,6 +52,14 @@ _TIER_MAP: dict[str, str] = {
 }
 
 
+# The gate runs before every agent call, so reuse a reading this recent
+# instead of asking the usage API again.
+_FRESH_FOR = timedelta(minutes=2)
+# How long to leave the usage API alone after it answers 429.
+_RATE_LIMIT_PAUSE = timedelta(minutes=5)
+# Past this age a cached reading may be well below the real usage.
+_STALE_AFTER = timedelta(minutes=30)
+
 #: Reported in place of a tier that could not be determined.
 UNKNOWN_TIER = "unknown"
 
@@ -203,6 +211,13 @@ def check_oauth() -> BudgetStatus | None:
         # Check for API error response (e.g. rate_limit_error)
         if "error" in data:
             err = data["error"]
+            if err.get("type") == "rate_limit_error":
+                # The usage lookup is limited, not Claude itself.
+                # check_token_budget() reports it once it knows whether a
+                # cached reading covers for it.
+                logger.debug("OAuth: usage lookup rate-limited")
+                _pause_usage_lookup()
+                return None
             logger.warning(
                 "OAuth: API error — %s: %s",
                 err.get("type", "unknown"),
@@ -230,6 +245,7 @@ def check_oauth() -> BudgetStatus | None:
             resets_at=five_hour.get("resets_at"),
             seven_day_resets_at=seven_day.get("resets_at") if seven_day else None,
             estimated=False,
+            fetched_at=datetime.now(tz=UTC).isoformat(),
         )
     except (
         subprocess.TimeoutExpired,
@@ -392,17 +408,79 @@ def _load_cache() -> BudgetStatus | None:
         return None
 
 
+def _age(timestamp: str | None) -> timedelta | None:
+    """Time since *timestamp*, or ``None`` if missing, invalid or in the future."""
+    if not timestamp:
+        return None
+    try:
+        age = datetime.now(tz=UTC) - datetime.fromisoformat(timestamp)
+    except (TypeError, ValueError):
+        return None
+    return age if age >= timedelta(0) else None
+
+
+def _describe_age(age: timedelta | None) -> str:
+    if age is None:
+        return "of unknown age"
+    minutes = int(age.total_seconds() // 60)
+    return f"from {minutes} min ago" if minutes else "from under a minute ago"
+
+
+def _pause_path() -> Path:
+    return _CACHE_PATH.with_name("claude-usage-rate-limited-at")
+
+
+def _pause_usage_lookup() -> None:
+    """Record a 429 on disk, so other overkill processes back off too."""
+    try:
+        path = _pause_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(datetime.now(tz=UTC).isoformat(), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _usage_lookup_paused() -> bool:
+    try:
+        age = _age(_pause_path().read_text(encoding="utf-8").strip())
+    except (OSError, UnicodeDecodeError):
+        return False
+    return age is not None and age < _RATE_LIMIT_PAUSE
+
+
+def _log_cached_use(cached: BudgetStatus) -> None:
+    """Say which cached reading is used; warn only if it may be out of date."""
+    age = _age(cached.fetched_at)
+    stale = age is None or age > _STALE_AFTER
+    logger.log(
+        logging.WARNING if stale else logging.INFO,
+        "Usage lookup %s; using the reading %s (%d%% used).%s",
+        "rate-limited" if _usage_lookup_paused() else "unavailable",
+        _describe_age(age),
+        cached.five_hour_used_pct,
+        " Actual usage may be higher." if stale else "",
+    )
+
+
 def check_token_budget() -> BudgetStatus:
     """Get Claude budget status.
 
-    Priority: OAuth → max(cached OAuth, local) for 5h → local JSONL.
+    Priority: recent OAuth reading → OAuth → max(cached OAuth, local) for 5h
+    → local JSONL.  OAuth is skipped for a while after it answers 429.
     """
     if agent_api_key("claude"):
         return BudgetStatus(
             five_hour_used_pct=None, seven_day_used_pct=None, tokens_used=0,
             mode="apikey", tier="", resets_at=None,
         )
-    result = check_oauth()
+    cached = _load_cache()
+    if cached is not None and cached.five_hour_used_pct is not None:
+        age = _age(cached.fetched_at)
+        if age is not None and age < _FRESH_FOR:
+            logger.debug("Reusing the usage reading %s.", _describe_age(age))
+            return dataclasses.replace(cached, mode="oauth", estimated=False)
+
+    result = None if _usage_lookup_paused() else check_oauth()
     if result is not None:
         _save_cache(result)
         # Run local estimate for calibration only when debug logging is active;
@@ -425,7 +503,23 @@ def check_token_budget() -> BudgetStatus:
                 logger.debug("Calibration check_local() failed", exc_info=True)
         return result
 
-    cached = _load_cache()
+    if (
+        cached is not None
+        and cached.five_hour_used_pct is not None
+        and detect_tier(warn=False) is None
+    ):
+        # check_local() reads every recent session log, and without a tier it
+        # could not turn the total into a percentage to compare anyway.
+        _log_cached_use(cached)
+        return cached
+
+    if _usage_lookup_paused() and (
+        cached is None or cached.five_hour_used_pct is None
+    ):
+        logger.warning(
+            "Usage lookup rate-limited and no cached 5-hour reading; falling "
+            "back to local logs. Claude itself is not necessarily limited.",
+        )
     local = check_local()
 
     if cached is not None:
@@ -448,10 +542,7 @@ def check_token_budget() -> BudgetStatus:
                 return dataclasses.replace(
                     cached, five_hour_used_pct=local.five_hour_used_pct,
                 )
-            logger.info(
-                "Using cached OAuth budget data (%d%% used).",
-                cached.five_hour_used_pct,
-            )
+            _log_cached_use(cached)
             return cached
         # 5-hour expired but 7-day still valid — merge 7-day into local.
         logger.info(
