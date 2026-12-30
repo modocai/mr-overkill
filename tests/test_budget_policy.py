@@ -317,6 +317,7 @@ class TestCheckTokenBudgetMerge:
         with (
             patch("mr_overkill.budget.claude.check_oauth", return_value=None),
             patch("mr_overkill.budget.claude.check_local", mock_local),
+            patch("mr_overkill.budget.claude.detect_tier", return_value="max5"),
             patch("mr_overkill.budget.claude._CACHE_PATH", cache_file),
         ):
             result = check_token_budget()
