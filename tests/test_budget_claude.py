@@ -279,7 +279,9 @@ class TestCachedOAuthMerge:
             five_hour_used_pct=70, seven_day_used_pct=None, tokens_used=7,
             mode="local", tier="max20", resets_at=None, estimated=True,
         )
-        assert self._run(local, monkeypatch).five_hour_used_pct == 70
+        status = self._run(local, monkeypatch)
+        assert status.five_hour_used_pct == 70
+        assert status.tokens_used == 7  # marks 5h as estimated in the report
 
     def test_a_lower_local_estimate_does_not_pull_the_cache_down(
         self, monkeypatch: pytest.MonkeyPatch
@@ -302,11 +304,14 @@ class TestUsageLookupRateLimited:
         })
 
         def run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
-            out = (
-                {"claudeAiOauth": {"accessToken": "t"}}
-                if cmd[0] == "security" else body()
-            )
-            return subprocess.CompletedProcess(cmd, 0, json.dumps(out), "")
+            if cmd[0] == "security":
+                out = json.dumps({"claudeAiOauth": {"accessToken": "t"}})
+            else:
+                assert "\n%{http_code}" in cmd
+                reply = body()
+                # A str is a raw body plus status line, exactly as curl prints.
+                out = reply if isinstance(reply, str) else f"{json.dumps(reply)}\n200"
+            return subprocess.CompletedProcess(cmd, 0, out, "")
 
         monkeypatch.setattr("mr_overkill.budget.claude.subprocess.run", run)
         return body
@@ -369,6 +374,60 @@ class TestUsageLookupRateLimited:
         )
         check_token_budget()
         assert curl.call_count == 2
+
+    @pytest.mark.parametrize(
+        "body", ["", "<html>\nToo Many Requests\n</html>", '{"error": "slow down"}']
+    )
+    def test_http_429_pauses_whatever_the_body(
+        self, curl: MagicMock, body: str
+    ) -> None:
+        curl.return_value = f"{body}\n429"
+        self._cache(3)
+        check_token_budget()
+        check_token_budget()
+        assert curl.call_count == 1
+
+    @pytest.mark.parametrize("body", ["", "[]", '{"error": "boom"}'])
+    def test_malformed_response_falls_back_without_pausing(
+        self, curl: MagicMock, body: str
+    ) -> None:
+        curl.return_value = f"{body}\n500"
+        self._cache(3)
+        assert check_token_budget().mode == "cached"
+        check_token_budget()
+        assert curl.call_count == 2
+
+    @pytest.mark.parametrize("expired", [False, True])
+    @pytest.mark.parametrize(
+        ("minutes_old", "level", "age"),
+        [(3, "INFO", "from 3 min ago"), (45, "WARNING", "from 45 min ago"),
+         (None, "WARNING", "of unknown age")],
+    )
+    def test_cached_weekly_figure_states_its_age_when_local_supplies_5h(
+        self,
+        curl: MagicMock,
+        local: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
+        caplog: pytest.LogCaptureFixture,
+        minutes_old: float | None,
+        level: str,
+        age: str,
+        expired: bool,
+    ) -> None:
+        monkeypatch.setattr(
+            "mr_overkill.budget.claude.detect_tier", lambda *a, **k: "max20"
+        )
+        local.return_value = BudgetStatus(
+            five_hour_used_pct=70, seven_day_used_pct=None, tokens_used=7,
+            mode="local", tier="max20", resets_at=None, estimated=True,
+        )
+        self._cache(minutes_old, expired=expired)
+        with caplog.at_level(logging.INFO, logger="mr_overkill.budget.claude"):
+            status = check_token_budget()
+
+        assert (status.five_hour_used_pct, status.seven_day_used_pct) == (70, 10)
+        assert caplog.records[-1].levelname == level
+        assert age in caplog.records[-1].getMessage()
 
     def test_429_with_recent_cache_is_one_info_line_and_no_log_scan(
         self, curl: MagicMock, local: MagicMock, caplog: pytest.LogCaptureFixture

@@ -197,20 +197,33 @@ def check_oauth() -> BudgetStatus | None:
                 f"Authorization: Bearer {token}",
                 "-H",
                 "anthropic-beta: oauth-2025-04-20",
+                "-w",
+                "\n%{http_code}",
             ],
             capture_output=True,
             text=True,
             timeout=15,
         )
-        if resp.returncode != 0 or not resp.stdout.strip():
+        body, _, http_status = resp.stdout.rpartition("\n")
+        if http_status.strip() == "429":
+            # Checked before the body, which may be empty or not JSON.
+            logger.debug("OAuth: usage lookup rate-limited (HTTP 429)")
+            _pause_usage_lookup()
+            return None
+        if resp.returncode != 0 or not body.strip():
             logger.debug("OAuth: API request failed (rc=%d)", resp.returncode)
             return None
 
-        data = json.loads(resp.stdout)
+        data = json.loads(body)
+        if not isinstance(data, dict):
+            logger.debug("OAuth: unexpected response shape")
+            return None
 
         # Check for API error response (e.g. rate_limit_error)
         if "error" in data:
             err = data["error"]
+            if not isinstance(err, dict):
+                err = {"message": err}
             if err.get("type") == "rate_limit_error":
                 # The usage lookup is limited, not Claude itself.
                 # check_token_budget() reports it once it knows whether a
@@ -448,10 +461,14 @@ def _usage_lookup_paused() -> bool:
     return age is not None and age < _RATE_LIMIT_PAUSE
 
 
+def _is_stale(age: timedelta | None) -> bool:
+    return age is None or age > _STALE_AFTER
+
+
 def _log_cached_use(cached: BudgetStatus) -> None:
     """Say which cached reading is used; warn only if it may be out of date."""
     age = _age(cached.fetched_at)
-    stale = age is None or age > _STALE_AFTER
+    stale = _is_stale(age)
     logger.log(
         logging.WARNING if stale else logging.INFO,
         "Usage lookup %s; using the reading %s (%d%% used).%s",
@@ -523,6 +540,13 @@ def check_token_budget() -> BudgetStatus:
     local = check_local()
 
     if cached is not None:
+        age = _age(cached.fetched_at)
+        # The weekly figure always comes from the cache, and it gates runs too.
+        weekly_level = (
+            logging.WARNING
+            if cached.seven_day_used_pct is not None and _is_stale(age)
+            else logging.INFO
+        )
         if cached.five_hour_used_pct is not None:
             # Prefer the higher of the two, so a stale cache cannot
             # under-report.  Only when the local estimate has a percentage at
@@ -533,21 +557,29 @@ def check_token_budget() -> BudgetStatus:
                 local.five_hour_used_pct is not None
                 and local.five_hour_used_pct > cached.five_hour_used_pct
             ):
-                logger.info(
-                    "Using cached OAuth budget data, raised from %d%% to the "
-                    "higher local estimate of %d%%.",
+                logger.log(
+                    weekly_level,
+                    "Using cached OAuth budget data %s, 5-hour usage raised "
+                    "from %d%% to the higher local estimate of %d%%.",
+                    _describe_age(age),
                     cached.five_hour_used_pct,
                     local.five_hour_used_pct,
                 )
+                # tokens_used marks the 5-hour figure as a local estimate;
+                # budget_report relies on it.
                 return dataclasses.replace(
-                    cached, five_hour_used_pct=local.five_hour_used_pct,
+                    cached,
+                    five_hour_used_pct=local.five_hour_used_pct,
+                    tokens_used=local.tokens_used,
                 )
             _log_cached_use(cached)
             return cached
         # 5-hour expired but 7-day still valid — merge 7-day into local.
-        logger.info(
+        logger.log(
+            weekly_level,
             "Cached OAuth 5-hour expired; using local estimate "
-            "with cached 7-day data.",
+            "with cached 7-day data %s.",
+            _describe_age(age),
         )
         return dataclasses.replace(
             local,
